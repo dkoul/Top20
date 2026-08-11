@@ -372,9 +372,12 @@ function SourceForm({ source, onSubmit, onCancel }) {
               value={formData.url}
               onChange={(e) => setFormData({ ...formData, url: e.target.value })}
               className="input-field"
-              placeholder="https://feeds.bbci.co.uk/news/world/rss.xml"
+              placeholder="https://www.google.com/alerts/feeds/… or RSS URL"
               required
             />
+            <p className="text-xs text-ink-400 mt-1.5">
+              RSS 2.0 and Atom (including Google Alerts) are supported.
+            </p>
           </div>
           
           <div>
@@ -387,7 +390,7 @@ function SourceForm({ source, onSubmit, onCancel }) {
               onChange={(e) => setFormData({ ...formData, type: e.target.value })}
               className="input-field"
             >
-              <option value="rss">RSS Feed</option>
+              <option value="rss">RSS / Atom feed</option>
               <option value="json">JSON API</option>
             </select>
           </div>

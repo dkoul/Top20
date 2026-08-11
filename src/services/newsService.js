@@ -98,7 +98,7 @@ export class NewsService {
   }
 
   async fetchFromRSS(url) {
-    console.log(`Fetching RSS from: ${url}`)
+    console.log(`Fetching RSS/Atom from: ${url}`)
     
     // Try multiple CORS proxies
     for (let i = 0; i < CORS_PROXIES.length; i++) {
@@ -108,9 +108,9 @@ export class NewsService {
         
         const proxyUrl = proxy + encodeURIComponent(url)
         const response = await axios.get(proxyUrl, {
-          timeout: 10000, // 10 second timeout
+          timeout: 15000,
           headers: {
-            'Accept': 'application/rss+xml, application/xml, text/xml'
+            'Accept': 'application/atom+xml, application/rss+xml, application/xml, text/xml, */*'
           }
         })
         
@@ -125,61 +125,14 @@ export class NewsService {
         if (!xmlText || typeof xmlText !== 'string') {
           throw new Error('Invalid response format')
         }
-        
-        const parser = new DOMParser()
-        const xmlDoc = parser.parseFromString(xmlText, 'text/xml')
-        
-        // Check for parsing errors
-        const parseError = xmlDoc.querySelector('parsererror')
-        if (parseError) {
-          throw new Error('Failed to parse RSS XML: ' + parseError.textContent)
+
+        // Some proxies wrap XML in JSON-looking strings or HTML error pages
+        xmlText = xmlText.trim()
+        if (!xmlText.includes('<')) {
+          throw new Error('Response is not XML')
         }
         
-        // Try RSS 2.0 format first
-        let items = xmlDoc.querySelectorAll('item')
-        let channelTitle = xmlDoc.querySelector('channel > title')?.textContent
-        
-        // If no items found, try Atom format
-        if (items.length === 0) {
-          items = xmlDoc.querySelectorAll('entry')
-          channelTitle = xmlDoc.querySelector('feed > title')?.textContent
-        }
-        
-        if (items.length === 0) {
-          throw new Error('No items found in feed')
-        }
-        
-        const articles = Array.from(items).map(item => {
-          // Handle both RSS and Atom formats
-          const title = item.querySelector('title')?.textContent || ''
-          const link = item.querySelector('link')?.textContent || 
-                      item.querySelector('link')?.getAttribute('href') || ''
-          const description = item.querySelector('description')?.textContent || 
-                            item.querySelector('summary')?.textContent || 
-                            item.querySelector('content')?.textContent || ''
-          const pubDate = item.querySelector('pubDate')?.textContent || 
-                         item.querySelector('published')?.textContent || 
-                         item.querySelector('updated')?.textContent || ''
-          const guid = item.querySelector('guid')?.textContent || 
-                      item.querySelector('id')?.textContent || ''
-          
-          // Extract image from various sources
-          const imageUrl = this.extractImageUrl(item, description)
-          
-          return {
-            id: guid || link || title || Date.now() + Math.random(),
-            title: title.trim(),
-            link: link.trim(),
-            description: this.extractDescription({ description, content: description }),
-            pubDate: pubDate ? new Date(pubDate) : new Date(),
-            source: channelTitle || 'Unknown Source',
-            category: null, // Will be set by tagging service
-            location: null, // Will be set by tagging service
-            content: description,
-            imageUrl: imageUrl
-          }
-        }).filter(article => article.title && article.link) // Filter out invalid articles
-        
+        const articles = this.parseFeedXml(xmlText)
         console.log(`Successfully fetched ${articles.length} articles from ${url}`)
         return articles
         
@@ -200,68 +153,223 @@ export class NewsService {
     return []
   }
 
+  /**
+   * Parse RSS 2.0 or Atom 1.0 (incl. Google Alerts) XML into articles.
+   * Uses getElementsByTagName so default XML namespaces still resolve —
+   * querySelector often misses Atom elements under xmlns="http://www.w3.org/2005/Atom".
+   */
+  parseFeedXml(xmlText) {
+    const parser = new DOMParser()
+    const xmlDoc = parser.parseFromString(xmlText, 'text/xml')
+
+    const parseError = xmlDoc.getElementsByTagName('parsererror')[0]
+    if (parseError) {
+      throw new Error('Failed to parse feed XML: ' + (parseError.textContent || '').slice(0, 200))
+    }
+
+    const rssItems = Array.from(xmlDoc.getElementsByTagName('item'))
+    const atomEntries = Array.from(xmlDoc.getElementsByTagName('entry'))
+    const isAtom = atomEntries.length > 0 || xmlDoc.getElementsByTagName('feed').length > 0
+
+    const items = rssItems.length > 0 ? rssItems : atomEntries
+    const channelTitle = this.cleanText(
+      this.firstChildText(xmlDoc.getElementsByTagName('channel')[0], 'title') ||
+      this.firstChildText(xmlDoc.getElementsByTagName('feed')[0], 'title') ||
+      ''
+    )
+
+    // Valid empty Atom/RSS feed (common for quiet Google Alerts)
+    if (items.length === 0) {
+      if (isAtom || xmlDoc.getElementsByTagName('rss').length > 0 || xmlDoc.getElementsByTagName('channel').length > 0) {
+        return []
+      }
+      throw new Error('No feed items found in XML')
+    }
+
+    return items.map((item) => {
+      const rawTitle = this.firstChildText(item, 'title') || ''
+      const title = this.cleanText(rawTitle)
+      const link = this.extractItemLink(item)
+      const description =
+        this.firstChildText(item, 'description') ||
+        this.firstChildText(item, 'summary') ||
+        this.firstChildText(item, 'content') ||
+        ''
+      const pubDate =
+        this.firstChildText(item, 'pubDate') ||
+        this.firstChildText(item, 'published') ||
+        this.firstChildText(item, 'updated') ||
+        ''
+      const guid =
+        this.firstChildText(item, 'guid') ||
+        this.firstChildText(item, 'id') ||
+        ''
+
+      const imageUrl = this.extractImageUrl(item, description)
+
+      return {
+        id: (guid || link || title || String(Date.now() + Math.random())).trim(),
+        title: title.trim(),
+        link: link.trim(),
+        description: this.extractDescription({ description, content: description }),
+        pubDate: pubDate ? new Date(pubDate) : new Date(),
+        source: channelTitle || 'Unknown Source',
+        category: null,
+        location: null,
+        content: description,
+        imageUrl
+      }
+    }).filter((article) => article.title && article.link)
+  }
+
+  /** Direct-child text only — avoids picking nested titles from media/group nodes. */
+  firstChildText(parent, localName) {
+    if (!parent) return ''
+    const children = parent.childNodes
+    for (let i = 0; i < children.length; i++) {
+      const node = children[i]
+      if (node.nodeType === 1 && node.localName === localName) {
+        return node.textContent || ''
+      }
+    }
+    return ''
+  }
+
+  extractItemLink(item) {
+    const links = Array.from(item.getElementsByTagName('link'))
+
+    // Atom: <link href="..." rel="alternate" /> — prefer alternate, else first with href
+    const withHref = links.filter((el) => el.getAttribute('href'))
+    const alternate = withHref.find((el) => {
+      const rel = (el.getAttribute('rel') || 'alternate').toLowerCase()
+      return rel === 'alternate' || rel.includes('alternate')
+    })
+    const atomHref = (alternate || withHref[0])?.getAttribute('href') || ''
+
+    // RSS: <link>url</link>
+    const rssLink = this.firstChildText(item, 'link')
+
+    const raw = (rssLink || atomHref || '').trim()
+    return this.unwrapGoogleRedirect(raw)
+  }
+
+  /** Google Alerts wrap destinations in https://www.google.com/url?...&url=DEST */
+  unwrapGoogleRedirect(url) {
+    if (!url) return ''
+
+    // Some XML parsers leave &amp; intact in attribute values
+    const normalized = url.replace(/&amp;/gi, '&').trim()
+
+    try {
+      const parsed = new URL(normalized)
+      if (
+        parsed.hostname.includes('google.') &&
+        (parsed.pathname === '/url' || parsed.pathname.endsWith('/url'))
+      ) {
+        const dest = parsed.searchParams.get('url') || parsed.searchParams.get('q')
+        if (dest) return dest
+      }
+    } catch {
+      // Fall through to regex extraction
+    }
+
+    const match = normalized.match(/[?&]url=([^&]+)/i)
+    if (match) {
+      try {
+        return decodeURIComponent(match[1])
+      } catch {
+        return match[1]
+      }
+    }
+
+    return normalized
+  }
+
+  cleanText(value) {
+    if (!value) return ''
+    // Decode entities then strip tags (Google Alert titles are type="html" with <b>)
+    const textarea = document.createElement('textarea')
+    textarea.innerHTML = value
+    const decoded = textarea.value
+    return decoded
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+  }
+
   extractDescription(item) {
     const content = item.description || item.content || item.summary || ''
     if (!content) return ''
     
-    // Strip HTML tags and get first 150 characters
-    const text = content.replace(/<[^>]*>/g, '').trim()
+    const text = this.cleanText(content)
     return text.length > 150 ? text.substring(0, 150) + '...' : text
   }
 
   extractImageUrl(item, description) {
-    // Try different RSS image sources
     let imageUrl = null
-    
-    // 1. Media RSS namespace (media:content, media:thumbnail)
-    const mediaContent = item.querySelector('content[medium="image"]') || 
-                        item.querySelector('media\\:content[medium="image"]') ||
-                        item.querySelector('media\\:thumbnail') ||
-                        item.querySelector('thumbnail')
-    if (mediaContent) {
-      imageUrl = mediaContent.getAttribute('url')
+
+    // 1. Media / thumbnail-style nodes (localName match works across namespaces)
+    const candidates = [
+      ...Array.from(item.getElementsByTagName('content')),
+      ...Array.from(item.getElementsByTagName('thumbnail')),
+      ...Array.from(item.getElementsByTagName('media:thumbnail')),
+      ...Array.from(item.getElementsByTagNameNS('http://search.yahoo.com/mrss/', 'content')),
+      ...Array.from(item.getElementsByTagNameNS('http://search.yahoo.com/mrss/', 'thumbnail'))
+    ]
+
+    for (const node of candidates) {
+      const medium = (node.getAttribute('medium') || '').toLowerCase()
+      const type = (node.getAttribute('type') || '').toLowerCase()
+      const url = node.getAttribute('url')
+      if (!url) continue
+      if (medium === 'image' || type.startsWith('image/') || node.localName === 'thumbnail') {
+        imageUrl = url
+        break
+      }
     }
-    
+
     // 2. Enclosure with image type
     if (!imageUrl) {
-      const enclosure = item.querySelector('enclosure')
-      if (enclosure) {
-        const type = enclosure.getAttribute('type')
-        if (type && type.startsWith('image/')) {
+      const enclosures = Array.from(item.getElementsByTagName('enclosure'))
+      for (const enclosure of enclosures) {
+        const type = enclosure.getAttribute('type') || ''
+        if (type.startsWith('image/')) {
           imageUrl = enclosure.getAttribute('url')
+          break
         }
       }
     }
-    
+
     // 3. Extract from description/content HTML
     if (!imageUrl && description) {
-      const imgMatch = description.match(/<img[^>]+src="([^"]+)"/i)
+      const imgMatch = description.match(/<img[^>]+src=["']([^"']+)["']/i)
       if (imgMatch) {
         imageUrl = imgMatch[1]
       }
     }
-    
+
     // 4. Look for image element
     if (!imageUrl) {
-      const image = item.querySelector('image')
+      const image = item.getElementsByTagName('image')[0]
       if (image) {
-        imageUrl = image.textContent || image.getAttribute('href')
+        imageUrl =
+          this.firstChildText(image, 'url') ||
+          image.textContent ||
+          image.getAttribute('href')
       }
     }
-    
-    // Clean up and validate URL
+
     if (imageUrl) {
       imageUrl = imageUrl.trim()
-      // Basic validation - check if it looks like a URL
       if (imageUrl.startsWith('http') || imageUrl.startsWith('//')) {
-        // Make sure protocol-relative URLs have https
         if (imageUrl.startsWith('//')) {
           imageUrl = 'https:' + imageUrl
         }
         return imageUrl
       }
     }
-    
+
     return null
   }
 
