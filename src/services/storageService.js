@@ -8,6 +8,9 @@ export class StorageService {
     APP_NAME: 'top20_app_name'
   }
 
+  static APP_NAME_EVENT = 'top20:app-name-changed'
+  static BOOKMARKS_EVENT = 'top20:bookmarks-changed'
+
   // Article click tracking
   static recordClick(articleId) {
     const clicks = this.getClicks()
@@ -93,8 +96,20 @@ export class StorageService {
   }
 
   static getSources() {
+    // Prefer canonical key; migrate legacy key if present
     const stored = localStorage.getItem(this.KEYS.NEWS_SOURCES)
-    return stored ? JSON.parse(stored) : null
+    if (stored) {
+      return JSON.parse(stored)
+    }
+
+    const legacy = localStorage.getItem('newsSources')
+    if (legacy) {
+      localStorage.setItem(this.KEYS.NEWS_SOURCES, legacy)
+      localStorage.removeItem('newsSources')
+      return JSON.parse(legacy)
+    }
+
+    return null
   }
 
   // Refresh tracking
@@ -122,15 +137,20 @@ export class StorageService {
     Object.values(this.KEYS).forEach(key => {
       localStorage.removeItem(key)
     })
+    localStorage.removeItem('newsSources')
   }
 
-  // Export data
+  // Export data — handle both JSON objects and plain strings
   static exportData() {
     const data = {}
     Object.entries(this.KEYS).forEach(([name, key]) => {
       const value = localStorage.getItem(key)
-      if (value) {
+      if (value == null) return
+
+      try {
         data[name] = JSON.parse(value)
+      } catch {
+        data[name] = value
       }
     })
     return data
@@ -140,7 +160,11 @@ export class StorageService {
   static importData(data) {
     Object.entries(data).forEach(([name, value]) => {
       const key = this.KEYS[name]
-      if (key) {
+      if (!key) return
+
+      if (typeof value === 'string' && name === 'APP_NAME') {
+        localStorage.setItem(key, value)
+      } else {
         localStorage.setItem(key, JSON.stringify(value))
       }
     })
@@ -149,17 +173,22 @@ export class StorageService {
   // Bookmark management
   static toggleBookmark(articleId) {
     const bookmarks = this.getBookmarks()
+    let updated
+    let isBookmarked
+
     if (bookmarks.includes(articleId)) {
-      // Remove bookmark
-      const updated = bookmarks.filter(id => id !== articleId)
-      localStorage.setItem(this.KEYS.BOOKMARKS, JSON.stringify(updated))
-      return false
+      updated = bookmarks.filter(id => id !== articleId)
+      isBookmarked = false
     } else {
-      // Add bookmark
-      const updated = [...bookmarks, articleId]
-      localStorage.setItem(this.KEYS.BOOKMARKS, JSON.stringify(updated))
-      return true
+      updated = [...bookmarks, articleId]
+      isBookmarked = true
     }
+
+    localStorage.setItem(this.KEYS.BOOKMARKS, JSON.stringify(updated))
+    window.dispatchEvent(new CustomEvent(this.BOOKMARKS_EVENT, {
+      detail: { bookmarks: updated, articleId, isBookmarked }
+    }))
+    return isBookmarked
   }
 
   static getBookmarks() {
@@ -174,10 +203,12 @@ export class StorageService {
 
   // App name management
   static setAppName(name) {
-    localStorage.setItem(this.KEYS.APP_NAME, name)
+    const trimmed = (name || 'You').trim() || 'You'
+    localStorage.setItem(this.KEYS.APP_NAME, trimmed)
+    window.dispatchEvent(new CustomEvent(this.APP_NAME_EVENT, { detail: { name: trimmed } }))
   }
 
   static getAppName() {
     return localStorage.getItem(this.KEYS.APP_NAME) || 'You'
   }
-} 
+}
