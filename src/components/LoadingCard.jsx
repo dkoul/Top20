@@ -1,38 +1,38 @@
 import React from 'react'
 
-export default function LoadingCard() {
+export default function LoadingCard({ index = 0 }) {
   return (
-    <div className="card animate-pulse">
-      {/* Header */}
+    <div
+      className="card animate-pulse pointer-events-none"
+      style={{ animationDelay: `${index * 40}ms` }}
+      aria-hidden="true"
+    >
       <div className="flex items-center justify-between mb-3">
-        <div className="w-8 h-4 bg-gray-200 rounded"></div>
-        <div className="w-4 h-4 bg-gray-200 rounded"></div>
+        <div className="w-10 h-4 bg-ink-100 rounded-md" />
+        <div className="w-4 h-4 bg-ink-100 rounded-md" />
       </div>
 
-      {/* Title */}
+      <div className="mb-3 -mx-1 rounded-xl aspect-[16/9] bg-ink-100" />
+
       <div className="space-y-2 mb-3">
-        <div className="w-full h-4 bg-gray-200 rounded"></div>
-        <div className="w-3/4 h-4 bg-gray-200 rounded"></div>
+        <div className="w-full h-4 bg-ink-100 rounded-md" />
+        <div className="w-3/4 h-4 bg-ink-100 rounded-md" />
       </div>
 
-      {/* Description */}
-      <div className="space-y-1 mb-3">
-        <div className="w-full h-3 bg-gray-200 rounded"></div>
-        <div className="w-full h-3 bg-gray-200 rounded"></div>
-        <div className="w-2/3 h-3 bg-gray-200 rounded"></div>
+      <div className="space-y-1.5 mb-3">
+        <div className="w-full h-3 bg-ink-50 rounded-md" />
+        <div className="w-5/6 h-3 bg-ink-50 rounded-md" />
       </div>
 
-      {/* Tags */}
-      <div className="flex space-x-1 mb-3">
-        <div className="w-16 h-6 bg-gray-200 rounded-full"></div>
-        <div className="w-12 h-6 bg-gray-200 rounded-full"></div>
+      <div className="flex gap-1.5 mb-3">
+        <div className="w-14 h-5 bg-ink-100 rounded-md" />
+        <div className="w-12 h-5 bg-ink-100 rounded-md" />
       </div>
 
-      {/* Footer */}
-      <div className="flex items-center justify-between pt-2 border-t border-gray-100">
-        <div className="w-20 h-3 bg-gray-200 rounded"></div>
-        <div className="w-16 h-3 bg-gray-200 rounded"></div>
+      <div className="flex items-center justify-between pt-3 border-t border-ink-100">
+        <div className="w-20 h-3 bg-ink-100 rounded-md" />
+        <div className="w-16 h-3 bg-ink-100 rounded-md" />
       </div>
     </div>
   )
-} 
+}

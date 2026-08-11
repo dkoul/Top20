@@ -1,34 +1,33 @@
-import React, { createContext, useContext, useReducer, useEffect } from 'react'
+import React, { createContext, useContext, useReducer, useEffect, useRef } from 'react'
 import { NewsService } from '../services/newsService'
 import { TaggingService } from '../services/taggingService'
 import { StorageService } from '../services/storageService'
 
 const NewsContext = createContext()
 
-// Action types
 const NEWS_ACTIONS = {
   SET_LOADING: 'SET_LOADING',
   SET_ARTICLES: 'SET_ARTICLES',
   SET_ERROR: 'SET_ERROR',
   RECORD_CLICK: 'RECORD_CLICK',
   UPDATE_SOURCES: 'UPDATE_SOURCES',
-  SET_LAST_REFRESH: 'SET_LAST_REFRESH'
+  SET_LAST_REFRESH: 'SET_LAST_REFRESH',
+  SET_FILTER: 'SET_FILTER'
 }
 
-// Initial state
 const initialState = {
   articles: [],
   loading: false,
   error: null,
   lastRefresh: null,
-  sources: []
+  sources: [],
+  filter: 'all' // 'all' | 'bookmarks'
 }
 
-// Reducer
 function newsReducer(state, action) {
   switch (action.type) {
     case NEWS_ACTIONS.SET_LOADING:
-      return { ...state, loading: action.payload }
+      return { ...state, loading: action.payload, error: action.payload ? null : state.error }
     
     case NEWS_ACTIONS.SET_ARTICLES:
       return { 
@@ -45,13 +44,13 @@ function newsReducer(state, action) {
         loading: false
       }
     
-    case NEWS_ACTIONS.RECORD_CLICK:
-      // Reorder articles when one is clicked
+    case NEWS_ACTIONS.RECORD_CLICK: {
       const reorderedArticles = StorageService.reorderArticles(state.articles)
       return { 
         ...state, 
         articles: reorderedArticles
       }
+    }
     
     case NEWS_ACTIONS.UPDATE_SOURCES:
       return { 
@@ -64,6 +63,12 @@ function newsReducer(state, action) {
         ...state, 
         lastRefresh: action.payload
       }
+
+    case NEWS_ACTIONS.SET_FILTER:
+      return {
+        ...state,
+        filter: action.payload
+      }
     
     default:
       return state
@@ -72,31 +77,27 @@ function newsReducer(state, action) {
 
 export function NewsProvider({ children }) {
   const [state, dispatch] = useReducer(newsReducer, initialState)
-  
-  const newsService = new NewsService()
-  const taggingService = new TaggingService()
+  const newsService = useRef(new NewsService()).current
+  const taggingService = useRef(new TaggingService()).current
+  const hasLoadedRef = useRef(false)
 
-  // Load articles
   const loadArticles = async (forceRefresh = false) => {
-    if (!forceRefresh && !StorageService.shouldRefresh()) {
+    // Always fetch on first mount — articles are not cached in localStorage.
+    // After that, respect the refresh interval unless forceRefresh is set.
+    if (hasLoadedRef.current && !forceRefresh && !StorageService.shouldRefresh()) {
       return
     }
 
     dispatch({ type: NEWS_ACTIONS.SET_LOADING, payload: true })
     
     try {
-      // Fetch raw articles
       const rawArticles = await newsService.aggregateNews()
-      
-      // Apply tagging
       const taggedArticles = taggingService.tagArticles(rawArticles)
-      
-      // Apply user-based reordering
       const orderedArticles = StorageService.reorderArticles(taggedArticles)
       
+      hasLoadedRef.current = true
       dispatch({ type: NEWS_ACTIONS.SET_ARTICLES, payload: orderedArticles })
       
-      // Update last refresh timestamp
       const now = new Date().toISOString()
       StorageService.setLastRefresh(now)
       dispatch({ type: NEWS_ACTIONS.SET_LAST_REFRESH, payload: now })
@@ -107,24 +108,24 @@ export function NewsProvider({ children }) {
     }
   }
 
-  // Handle article click
   const handleArticleClick = (articleId) => {
     StorageService.recordClick(articleId)
     dispatch({ type: NEWS_ACTIONS.RECORD_CLICK, payload: articleId })
   }
 
-  // Update news sources
   const updateSources = (sources) => {
     newsService.saveSources(sources)
     dispatch({ type: NEWS_ACTIONS.UPDATE_SOURCES, payload: sources })
   }
 
-  // Get news sources
   const getSources = () => {
     return newsService.getSources()
   }
 
-  // Initialize on mount
+  const setFilter = (filter) => {
+    dispatch({ type: NEWS_ACTIONS.SET_FILTER, payload: filter })
+  }
+
   useEffect(() => {
     const sources = newsService.getSources()
     dispatch({ type: NEWS_ACTIONS.UPDATE_SOURCES, payload: sources })
@@ -132,8 +133,16 @@ export function NewsProvider({ children }) {
     const lastRefresh = StorageService.getLastRefresh()
     dispatch({ type: NEWS_ACTIONS.SET_LAST_REFRESH, payload: lastRefresh })
     
-    // Load articles on mount
-    loadArticles()
+    loadArticles(true)
+
+    // Auto-refresh every 30 minutes while the tab is open
+    const interval = setInterval(() => {
+      if (StorageService.shouldRefresh()) {
+        loadArticles(true)
+      }
+    }, 60 * 1000)
+
+    return () => clearInterval(interval)
   }, [])
 
   const value = {
@@ -142,6 +151,7 @@ export function NewsProvider({ children }) {
     handleArticleClick,
     updateSources,
     getSources,
+    setFilter,
     refreshNews: () => loadArticles(true)
   }
 
@@ -158,4 +168,4 @@ export function useNews() {
     throw new Error('useNews must be used within a NewsProvider')
   }
   return context
-} 
+}

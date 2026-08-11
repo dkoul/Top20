@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useState, useEffect } from 'react'
 import { ExternalLink, Clock, Eye, Bookmark } from 'lucide-react'
 import { formatDistanceToNow } from 'date-fns'
 import { useNews } from '../contexts/NewsContext'
@@ -7,114 +7,148 @@ import { StorageService } from '../services/storageService'
 export default function NewsCard({ article, index }) {
   const { handleArticleClick } = useNews()
   const [imageError, setImageError] = useState(false)
+  const [isBookmarked, setIsBookmarked] = useState(() => StorageService.isBookmarked(article.id))
+  const [clickCount, setClickCount] = useState(() => StorageService.getClickCount(article.id))
   
-  const clickCount = StorageService.getClickCount(article.id)
   const isTopPosition = index === 0
-  const isBookmarked = StorageService.isBookmarked(article.id)
+
+  useEffect(() => {
+    setIsBookmarked(StorageService.isBookmarked(article.id))
+    setClickCount(StorageService.getClickCount(article.id))
+    setImageError(false)
+  }, [article.id])
+
+  useEffect(() => {
+    const onBookmarks = (e) => {
+      if (e.detail?.articleId === article.id) {
+        setIsBookmarked(e.detail.isBookmarked)
+      } else if (!e.detail?.articleId) {
+        setIsBookmarked(StorageService.isBookmarked(article.id))
+      }
+    }
+    window.addEventListener(StorageService.BOOKMARKS_EVENT, onBookmarks)
+    return () => window.removeEventListener(StorageService.BOOKMARKS_EVENT, onBookmarks)
+  }, [article.id])
   
   const handleClick = (e) => {
     e.preventDefault()
     handleArticleClick(article.id)
-    // Open link in new tab
+    setClickCount(StorageService.getClickCount(article.id))
     window.open(article.link, '_blank', 'noopener,noreferrer')
   }
 
   const handleBookmark = (e) => {
     e.preventDefault()
     e.stopPropagation()
-    StorageService.toggleBookmark(article.id)
-    // Force re-render by updating state
-    setImageError(!imageError)
-  }
-
-  const handleImageError = () => {
-    setImageError(true)
+    const next = StorageService.toggleBookmark(article.id)
+    setIsBookmarked(next)
   }
 
   const getCategoryColor = (category) => {
     const colors = {
-      politics: 'bg-red-100 text-red-700',
-      sports: 'bg-blue-100 text-blue-700',
-      entertainment: 'bg-purple-100 text-purple-700',
-      technology: 'bg-green-100 text-green-700',
-      business: 'bg-yellow-100 text-yellow-700',
-      health: 'bg-pink-100 text-pink-700',
-      science: 'bg-indigo-100 text-indigo-700',
-      general: 'bg-gray-100 text-gray-700'
+      politics: 'bg-rose-50 text-rose-700',
+      sports: 'bg-sky-50 text-sky-700',
+      entertainment: 'bg-violet-50 text-violet-700',
+      technology: 'bg-accent-50 text-accent-800',
+      business: 'bg-amber-50 text-amber-800',
+      health: 'bg-pink-50 text-pink-700',
+      science: 'bg-indigo-50 text-indigo-700',
+      general: 'bg-ink-100 text-ink-600'
     }
     return colors[category] || colors.general
   }
 
+  const pubLabel = (() => {
+    try {
+      return formatDistanceToNow(article.pubDate, { addSuffix: true })
+    } catch {
+      return 'Recently'
+    }
+  })()
+
   return (
     <article 
-      className={`card cursor-pointer group transform transition-all duration-200 hover:scale-105 ${
-        isTopPosition ? 'ring-2 ring-primary-200 shadow-lg' : ''
-      } ${clickCount > 0 ? 'bg-blue-50' : ''} ${isBookmarked ? 'border-l-4 border-l-yellow-400' : ''}`}
+      className={`card cursor-pointer group flex flex-col h-full animate-slide-up ${
+        isTopPosition ? 'ring-2 ring-accent-400/50' : ''
+      } ${clickCount > 0 ? 'bg-accent-50/40' : ''} ${isBookmarked ? 'ring-1 ring-amber-300/70' : ''}`}
+      style={{ animationDelay: `${Math.min(index, 11) * 40}ms` }}
       onClick={handleClick}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          handleClick(e)
+        }
+      }}
+      role="link"
+      tabIndex={0}
+      aria-label={`Open article: ${article.title}`}
     >
-      {/* Header with position indicator and click count */}
       <div className="flex items-center justify-between mb-3">
-        <div className="flex items-center space-x-2">
+        <div className="flex items-center gap-2 min-w-0">
           {isTopPosition && (
-            <div className="bg-primary-600 text-white px-2 py-1 rounded-full text-xs font-medium">
+            <span className="bg-ink-950 text-white px-2 py-0.5 rounded-md text-[11px] font-semibold tracking-wide">
               #1
-            </div>
+            </span>
           )}
           {clickCount > 0 && (
-            <div className="flex items-center space-x-1 text-xs text-gray-500">
+            <span className="flex items-center gap-1 text-[11px] text-ink-400">
               <Eye size={12} />
               <span>{clickCount}</span>
-            </div>
+            </span>
           )}
         </div>
-        <div className="flex items-center space-x-2">
+        <div className="flex items-center gap-1">
           <button
             onClick={handleBookmark}
-            className="p-1 rounded-full hover:bg-gray-100 transition-colors"
+            className="p-1.5 rounded-lg hover:bg-ink-100 transition-colors"
             title={isBookmarked ? 'Remove bookmark' : 'Add bookmark'}
+            aria-label={isBookmarked ? 'Remove bookmark' : 'Add bookmark'}
+            aria-pressed={isBookmarked}
           >
             <Bookmark 
-              size={14} 
-              className={isBookmarked ? 'text-yellow-600 fill-yellow-600' : 'text-gray-400 hover:text-yellow-600'} 
-              fill={isBookmarked ? 'currentColor' : 'none'}
+              size={15} 
+              className={isBookmarked ? 'text-amber-500 fill-amber-500' : 'text-ink-300 group-hover:text-ink-500'} 
             />
           </button>
           <ExternalLink 
             size={14} 
-            className="text-gray-400 group-hover:text-primary-600 transition-colors" 
+            className="text-ink-300 group-hover:text-accent-600 transition-colors mr-0.5" 
+            aria-hidden="true"
           />
         </div>
       </div>
 
-      {/* Article Image */}
-      {article.imageUrl && !imageError && (
-        <div className="mb-3 rounded-lg overflow-hidden">
+      {article.imageUrl && !imageError ? (
+        <div className="mb-3 -mx-1 rounded-xl overflow-hidden aspect-[16/9] bg-ink-100">
           <img 
             src={article.imageUrl} 
-            alt={article.title}
-            className="w-full h-32 object-cover"
-            onError={handleImageError}
+            alt=""
+            className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+            onError={() => setImageError(true)}
             loading="lazy"
           />
         </div>
+      ) : (
+        <div className="mb-3 -mx-1 rounded-xl overflow-hidden aspect-[16/9] bg-gradient-to-br from-ink-100 to-ink-50 flex items-end p-3">
+          <span className="font-display text-2xl text-ink-200/80 leading-none select-none">
+            {String(index + 1).padStart(2, '0')}
+          </span>
+        </div>
       )}
 
-      {/* Title */}
-      <h3 className="font-semibold text-gray-900 mb-2 line-clamp-2 group-hover:text-primary-700 transition-colors">
+      <h3 className="font-display text-[1.05rem] font-semibold leading-snug text-ink-950 mb-2 line-clamp-2 group-hover:text-accent-800 transition-colors">
         {article.title}
       </h3>
 
-      {/* Description */}
       {article.description && (
-        <p className="text-sm text-gray-600 mb-3 line-clamp-3">
+        <p className="text-sm text-ink-500 mb-3 line-clamp-3 flex-1">
           {article.description}
         </p>
       )}
 
-      {/* Tags */}
-      <div className="flex flex-wrap gap-1 mb-3">
+      <div className="flex flex-wrap gap-1.5 mb-3">
         {article.category && (
-          <span className={`tag tag-category ${getCategoryColor(article.category)}`}>
+          <span className={`tag ${getCategoryColor(article.category)}`}>
             {article.category}
           </span>
         )}
@@ -125,14 +159,13 @@ export default function NewsCard({ article, index }) {
         ))}
       </div>
 
-      {/* Footer */}
-      <div className="text-xs text-gray-500 pt-2 border-t border-gray-100">
-        <div className="font-medium truncate mb-1">{article.source}</div>
-        <div className="flex items-center space-x-1">
+      <div className="mt-auto pt-3 border-t border-ink-100 flex items-center justify-between gap-2 text-xs text-ink-400">
+        <span className="font-medium text-ink-600 truncate">{article.source}</span>
+        <span className="flex items-center gap-1 shrink-0">
           <Clock size={12} />
-          <span>{formatDistanceToNow(article.pubDate, { addSuffix: true })}</span>
-        </div>
+          <span>{pubLabel}</span>
+        </span>
       </div>
     </article>
   )
-} 
+}

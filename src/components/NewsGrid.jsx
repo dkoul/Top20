@@ -1,28 +1,43 @@
-import React from 'react'
-import { AlertCircle, RefreshCw } from 'lucide-react'
+import React, { useMemo, useState, useEffect } from 'react'
+import { AlertCircle, RefreshCw, Bookmark } from 'lucide-react'
 import { useNews } from '../contexts/NewsContext'
+import { StorageService } from '../services/storageService'
 import NewsCard from './NewsCard'
 import LoadingCard from './LoadingCard'
 
 export default function NewsGrid() {
-  const { articles, loading, error, refreshNews } = useNews()
+  const { articles, loading, error, refreshNews, filter, setFilter } = useNews()
+  const [bookmarkIds, setBookmarkIds] = useState(() => StorageService.getBookmarks())
 
-  if (error) {
+  useEffect(() => {
+    const sync = (e) => {
+      setBookmarkIds(e.detail?.bookmarks ?? StorageService.getBookmarks())
+    }
+    window.addEventListener(StorageService.BOOKMARKS_EVENT, sync)
+    return () => window.removeEventListener(StorageService.BOOKMARKS_EVENT, sync)
+  }, [])
+
+  const visibleArticles = useMemo(() => {
+    if (filter !== 'bookmarks') return articles
+    const bookmarks = new Set(bookmarkIds)
+    return articles.filter((a) => bookmarks.has(a.id))
+  }, [articles, filter, bookmarkIds])
+
+  if (error && articles.length === 0) {
     return (
-      <div className="min-h-96 flex items-center justify-center">
-        <div className="text-center">
-          <AlertCircle size={48} className="text-red-500 mx-auto mb-4" />
-          <h3 className="text-lg font-semibold text-gray-900 mb-2">
-            Error Loading News
+      <div className="min-h-[50vh] flex items-center justify-center animate-fade-in">
+        <div className="text-center max-w-md px-4">
+          <div className="w-14 h-14 rounded-2xl bg-rose-50 text-rose-500 flex items-center justify-center mx-auto mb-4">
+            <AlertCircle size={28} />
+          </div>
+          <h3 className="font-display text-xl font-semibold text-ink-950 mb-2">
+            Couldn&apos;t load news
           </h3>
-          <p className="text-gray-600 mb-4">
+          <p className="text-ink-500 mb-6 text-sm leading-relaxed">
             {error}
           </p>
-          <button
-            onClick={() => refreshNews()}
-            className="btn-primary"
-          >
-            Try Again
+          <button onClick={() => refreshNews()} className="btn-primary">
+            Try again
           </button>
         </div>
       </div>
@@ -30,38 +45,50 @@ export default function NewsGrid() {
   }
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
+    <div className="space-y-6 sm:space-y-8 animate-fade-in">
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
         <div>
-          <h2 className="text-2xl font-bold text-gray-900">Top 20 News Stories</h2>
-          <p className="text-gray-600">
-            {loading ? 'Loading latest news...' : `${articles.length} stories aggregated`}
+          <p className="text-[11px] uppercase tracking-[0.16em] text-accent-700 font-semibold mb-1.5">
+            {filter === 'bookmarks' ? 'Saved for later' : 'Your briefing'}
+          </p>
+          <h2 className="font-display text-2xl sm:text-3xl font-semibold text-ink-950 tracking-tight">
+            {filter === 'bookmarks' ? 'Bookmarks' : 'Top 20 stories'}
+          </h2>
+          <p className="text-ink-500 mt-1 text-sm sm:text-base">
+            {loading
+              ? 'Gathering the latest…'
+              : filter === 'bookmarks'
+                ? `${visibleArticles.length} saved ${visibleArticles.length === 1 ? 'story' : 'stories'}`
+                : `${articles.length} stories from your sources`}
           </p>
         </div>
-        
-        {/* Stats */}
-        <div className="hidden md:flex items-center space-x-4 text-sm text-gray-500">
-          <div className="flex items-center space-x-1">
-            <div className="w-3 h-3 bg-blue-100 rounded-full"></div>
-            <span>Clicked articles</span>
-          </div>
-          <div className="flex items-center space-x-1">
-            <div className="w-3 h-3 bg-primary-200 rounded-full"></div>
-            <span>Top position</span>
-          </div>
-        </div>
+
+        {filter === 'bookmarks' && (
+          <button onClick={() => setFilter('all')} className="btn-secondary self-start sm:self-auto">
+            Back to all
+          </button>
+        )}
       </div>
 
-      {/* Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+      {error && articles.length > 0 && (
+        <div className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-sm text-amber-900">
+          <AlertCircle size={18} className="shrink-0 mt-0.5" />
+          <p>
+            Some sources failed this refresh. Showing what we have.{' '}
+            <button onClick={() => refreshNews()} className="underline underline-offset-2 font-medium">
+              Retry
+            </button>
+          </p>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 sm:gap-5">
         {loading ? (
-          // Show loading cards in 4x5 grid
           Array.from({ length: 20 }).map((_, index) => (
-            <LoadingCard key={index} />
+            <LoadingCard key={index} index={index} />
           ))
         ) : (
-          articles.map((article, index) => (
+          visibleArticles.map((article, index) => (
             <NewsCard 
               key={article.id} 
               article={article} 
@@ -71,67 +98,39 @@ export default function NewsGrid() {
         )}
       </div>
 
-      {/* Empty State */}
-      {!loading && articles.length === 0 && (
-        <div className="text-center py-12">
-          <RefreshCw size={48} className="text-gray-400 mx-auto mb-4" />
-          <h3 className="text-lg font-semibold text-gray-900 mb-2">
-            No News Available
+      {!loading && visibleArticles.length === 0 && (
+        <div className="text-center py-16 px-4 animate-fade-in">
+          <div className="w-14 h-14 rounded-2xl bg-ink-100 text-ink-400 flex items-center justify-center mx-auto mb-4">
+            {filter === 'bookmarks' ? <Bookmark size={26} /> : <RefreshCw size={26} />}
+          </div>
+          <h3 className="font-display text-xl font-semibold text-ink-950 mb-2">
+            {filter === 'bookmarks' ? 'No bookmarks yet' : 'No news available'}
           </h3>
-          <p className="text-gray-600 mb-4">
-            Unable to load news from configured sources.
+          <p className="text-ink-500 mb-6 text-sm max-w-sm mx-auto">
+            {filter === 'bookmarks'
+              ? 'Tap the bookmark icon on any story to save it here.'
+              : 'Unable to load news from configured sources. Try refreshing or check Customize.'}
           </p>
-          <button
-            onClick={() => refreshNews()}
-            className="btn-primary"
-          >
-            Refresh News
-          </button>
-        </div>
-      )}
-
-      {/* Instructions */}
-      {!loading && articles.length > 0 && (
-        <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
-          <h4 className="font-semibold text-blue-900 mb-2">How it works:</h4>
-          <ul className="text-sm text-blue-800 space-y-1">
-            <li>• Click on any article to open it and move it to the top-left position</li>
-            <li>• Articles are automatically tagged by category and location</li>
-            <li>• Your reading preferences are saved locally</li>
-            <li>• News refreshes automatically every 30 minutes</li>
-            <li>• Check browser console for detailed feed status</li>
-          </ul>
-        </div>
-      )}
-
-      {/* Status Messages */}
-      {!loading && articles.length > 0 && (
-        <div className="bg-green-50 border border-green-200 rounded-lg p-3">
-          <p className="text-sm text-green-700">
-            ✓ News aggregation successful! Articles loaded from multiple sources. 
-            {articles.length < 10 && (
-              <span className="block mt-1 text-green-600">
-                Note: Some sources may be temporarily unavailable. Check console for details.
-              </span>
-            )}
-          </p>
-        </div>
-      )}
-
-      {/* Partial Failure Warning */}
-      {!loading && articles.length > 0 && articles.length < 5 && (
-        <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-3">
-          <p className="text-sm text-yellow-700">
-            ⚠️ Limited articles available. Some news sources may be experiencing issues.
-            <button 
-              onClick={() => refreshNews()} 
-              className="ml-2 text-yellow-800 underline hover:no-underline"
-            >
-              Try refreshing
+          {filter === 'bookmarks' ? (
+            <button onClick={() => setFilter('all')} className="btn-primary">
+              Browse stories
             </button>
-          </p>
+          ) : (
+            <button onClick={() => refreshNews()} className="btn-primary">
+              Refresh news
+            </button>
+          )}
         </div>
+      )}
+
+      {!loading && articles.length > 0 && articles.length < 5 && filter === 'all' && (
+        <p className="text-center text-sm text-ink-400">
+          Limited articles available — some sources may be offline.{' '}
+          <button onClick={() => refreshNews()} className="text-accent-700 underline underline-offset-2">
+            Refresh
+          </button>
+        </p>
       )}
     </div>
   )
-} 
+}

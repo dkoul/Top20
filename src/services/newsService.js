@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { StorageService } from './storageService'
 
 // CORS proxy for RSS feeds with fallbacks
 const CORS_PROXIES = [
@@ -14,9 +15,9 @@ export class NewsService {
   }
 
   loadSources() {
-    const stored = localStorage.getItem('newsSources')
+    const stored = StorageService.getSources()
     if (stored) {
-      return JSON.parse(stored)
+      return stored
     }
     
     // Default sources - using more reliable RSS feeds
@@ -24,7 +25,7 @@ export class NewsService {
       {
         id: 'bbc-world',
         name: 'BBC World News',
-        url: 'http://feeds.bbci.co.uk/news/world/rss.xml',
+        url: 'https://feeds.bbci.co.uk/news/world/rss.xml',
         type: 'rss',
         enabled: true
       },
@@ -88,7 +89,7 @@ export class NewsService {
   }
 
   saveSources(sources) {
-    localStorage.setItem('newsSources', JSON.stringify(sources))
+    StorageService.saveSources(sources)
     this.sources = sources
   }
 
